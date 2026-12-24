@@ -6,8 +6,9 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 EVAL_DIR="$(cd "${SCRIPT_DIR}/.." && pwd)"
 REPO_ROOT="$(cd "${EVAL_DIR}/.." && pwd)"
 
-PYTHON_BIN="${PYTHON_BIN:-/data1/zhangteng/envs/laver-unified-candidate/bin/python}"
+BASE_PYTHON_BIN="${BASE_PYTHON_BIN:-/data1/zhangteng/envs/laver-unified-candidate/bin/python}"
 EVAL_WORKSPACE="${EVAL_WORKSPACE:-/data1/zhangteng/eval_workspace}"
+EVAL_VENV_DIR="${EVAL_VENV_DIR:-${EVAL_WORKSPACE}/venv}"
 VLMEVALKIT_DIR="${VLMEVALKIT_DIR:-${EVAL_WORKSPACE}/VLMEvalKit}"
 VLMEVALKIT_REPO="${VLMEVALKIT_REPO:-https://github.com/open-compass/VLMEvalKit.git}"
 LMU_DATA_DIR="${LMUData:-${EVAL_WORKSPACE}/LMUData}"
@@ -18,13 +19,19 @@ if [[ -f "${CANN_SET_ENV}" ]]; then
   source "${CANN_SET_ENV}"
 fi
 
-if [[ ! -x "${PYTHON_BIN}" ]]; then
-  echo "[ERROR] Python executable not found: ${PYTHON_BIN}" >&2
-  echo "        Override via: PYTHON_BIN=/path/to/python bash evaluation/scripts/setup_eval_env.sh" >&2
+if [[ ! -x "${BASE_PYTHON_BIN}" ]]; then
+  echo "[ERROR] Base Python executable not found: ${BASE_PYTHON_BIN}" >&2
+  echo "        Override via: BASE_PYTHON_BIN=/path/to/python bash evaluation/scripts/setup_eval_env.sh" >&2
   exit 1
 fi
 
 mkdir -p "${EVAL_WORKSPACE}" "${LMU_DATA_DIR}"
+
+if [[ ! -x "${EVAL_VENV_DIR}/bin/python" ]]; then
+  echo "[0/4] Creating isolated overlay venv (--system-site-packages) at ${EVAL_VENV_DIR}..."
+  "${BASE_PYTHON_BIN}" -m venv --system-site-packages "${EVAL_VENV_DIR}"
+fi
+PYTHON_BIN="${PYTHON_BIN:-${EVAL_VENV_DIR}/bin/python}"
 
 echo "[1/4] Installing lightweight evaluation dependencies (preserving torch & torch_npu)..."
 "${PYTHON_BIN}" -m pip install --no-build-isolation -r "${EVAL_DIR}/requirements-eval.txt"

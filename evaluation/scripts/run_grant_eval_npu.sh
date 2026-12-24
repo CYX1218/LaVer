@@ -27,9 +27,22 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 EVAL_DIR="$(cd "${SCRIPT_DIR}/.." && pwd)"
 REPO_ROOT="$(cd "${EVAL_DIR}/.." && pwd)"
 
-PYTHON_BIN="${PYTHON_BIN:-/data1/zhangteng/envs/laver-unified-candidate/bin/python}"
-TORCHRUN_BIN="${TORCHRUN_BIN:-$(dirname "${PYTHON_BIN}")/torchrun}"
 EVAL_WORKSPACE="${EVAL_WORKSPACE:-/data1/zhangteng/eval_workspace}"
+BASE_ENV_BIN="/data1/zhangteng/envs/laver-unified-candidate/bin"
+if [[ -z "${PYTHON_BIN:-}" ]]; then
+  if [[ -x "${EVAL_WORKSPACE}/venv/bin/python" ]]; then
+    PYTHON_BIN="${EVAL_WORKSPACE}/venv/bin/python"
+  else
+    PYTHON_BIN="${BASE_ENV_BIN}/python"
+  fi
+fi
+if [[ -z "${TORCHRUN_BIN:-}" ]]; then
+  if [[ -x "$(dirname "${PYTHON_BIN}")/torchrun" ]]; then
+    TORCHRUN_BIN="$(dirname "${PYTHON_BIN}")/torchrun"
+  else
+    TORCHRUN_BIN="${BASE_ENV_BIN}/torchrun"
+  fi
+fi
 
 export LMUData="${LMUData:-${EVAL_WORKSPACE}/LMUData}"
 export HF_ENDPOINT="${HF_ENDPOINT:-https://hf-mirror.com}"

@@ -17,8 +17,14 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 EVAL_DIR="$(cd "${SCRIPT_DIR}/.." && pwd)"
 REPO_ROOT="$(cd "${EVAL_DIR}/.." && pwd)"
 
-PYTHON_BIN="${PYTHON_BIN:-/data1/zhangteng/envs/laver-unified-candidate/bin/python}"
 EVAL_WORKSPACE="${EVAL_WORKSPACE:-/data1/zhangteng/eval_workspace}"
+if [[ -z "${PYTHON_BIN:-}" ]]; then
+  if [[ -x "${EVAL_WORKSPACE}/venv/bin/python" ]]; then
+    PYTHON_BIN="${EVAL_WORKSPACE}/venv/bin/python"
+  else
+    PYTHON_BIN="/data1/zhangteng/envs/laver-unified-candidate/bin/python"
+  fi
+fi
 export LMUData="${LMUData:-${EVAL_WORKSPACE}/LMUData}"
 export HF_ENDPOINT="${HF_ENDPOINT:-https://hf-mirror.com}"
 export ASCEND_RT_VISIBLE_DEVICES="${ASCEND_RT_VISIBLE_DEVICES:-0}"
