@@ -12,6 +12,7 @@ Environment overrides:
   SUITE             : grant_core8 (default) | paper_full17 | smoke4
   NPROC_PER_NODE    : number of Ascend NPUs to use in parallel (default: 4)
   MODEL_NAME        : identifier for output files (default: LaVer_Ascend_7B)
+  MODEL_FAMILY      : auto (default) | laver | qwen2_5_vl
   BASELINE_DIR      : optional path to Ascend Baseline VLMEvalKit output dir
   PAPER_BASELINE    : fallback paper reference when BASELINE_DIR is unset (default: siglip2_qwen2_5_7b)
   JUDGE_MODE        : rule (default, offline) | api (uses OPENAI_API_KEY / OPENAI_API_BASE)
@@ -51,6 +52,7 @@ NPROC_PER_NODE="${NPROC_PER_NODE:-4}"
 MASTER_PORT="${MASTER_PORT:-29541}"
 SUITE="${SUITE:-grant_core8}"
 MODEL_NAME="${MODEL_NAME:-LaVer_Ascend_7B}"
+MODEL_FAMILY="${MODEL_FAMILY:-auto}"
 JUDGE_MODE="${JUDGE_MODE:-rule}"
 ATTENTION="${ATTENTION:-sdpa}"
 IMAGE_FULL_ATTN="${IMAGE_FULL_ATTN:-auto}"
@@ -89,6 +91,7 @@ if [[ "${NPROC_PER_NODE}" -gt 1 ]]; then
     "${EVAL_DIR}/run_eval.py" \
     --checkpoint "${CHECKPOINT}" \
     --model-name "${MODEL_NAME}" \
+    --model-family "${MODEL_FAMILY}" \
     --suite "${SUITE}" \
     --attention "${ATTENTION}" \
     --judge-mode "${JUDGE_MODE}" \
@@ -100,6 +103,7 @@ else
   "${PYTHON_BIN}" "${EVAL_DIR}/run_eval.py" \
     --checkpoint "${CHECKPOINT}" \
     --model-name "${MODEL_NAME}" \
+    --model-family "${MODEL_FAMILY}" \
     --suite "${SUITE}" \
     --attention "${ATTENTION}" \
     --judge-mode "${JUDGE_MODE}" \

@@ -15,6 +15,21 @@ _ESCAPED_LITERAL_IMAGE_TAG = "<img_tag>"
 _IMAGE_SLOT_SENTINEL = "\x00LAVER_IMAGE_SLOT\x00"
 
 
+def _check_safetensors_complete(ckpt_dir: Path) -> None:
+    index_path = ckpt_dir / "model.safetensors.index.json"
+    if index_path.is_file():
+        weight_map = json.loads(index_path.read_text(encoding="utf-8")).get("weight_map", {})
+        shards = set(weight_map.values())
+    else:
+        shards = {"model.safetensors"}
+
+    missing = sorted(shard for shard in shards if not (ckpt_dir / shard).is_file())
+    if not shards or missing:
+        raise ValueError(
+            f"Incomplete Hugging Face safetensors export at {ckpt_dir}. Missing shards: {', '.join(missing)}"
+        )
+
+
 def validate_student_checkpoint(checkpoint: str | Path) -> dict[str, Any]:
     """Verify that a local Hugging Face student directory has valid config and all safetensors shards."""
     ckpt_dir = Path(checkpoint).expanduser().resolve()
@@ -35,19 +50,41 @@ def validate_student_checkpoint(checkpoint: str | Path) -> dict[str, Any]:
             "should be exported to student format or evaluated from Stage 3."
         )
 
-    index_path = ckpt_dir / "model.safetensors.index.json"
-    if index_path.is_file():
-        weight_map = json.loads(index_path.read_text(encoding="utf-8")).get("weight_map", {})
-        shards = set(weight_map.values())
-    else:
-        shards = {"model.safetensors"}
-
-    missing = sorted(shard for shard in shards if not (ckpt_dir / shard).is_file())
-    if not shards or missing:
-        raise ValueError(
-            f"Incomplete Hugging Face safetensors export at {ckpt_dir}. Missing shards: {', '.join(missing)}"
-        )
+    _check_safetensors_complete(ckpt_dir)
     return config
+
+
+def detect_checkpoint_family(checkpoint: str | Path, requested_family: str = "auto") -> tuple[str, dict[str, Any]]:
+    """Detect and validate checkpoint architecture family ('laver' or 'qwen2_5_vl') from config.json."""
+    if requested_family not in {"auto", "laver", "qwen2_5_vl"}:
+        raise ValueError(f"Unsupported model_family={requested_family!r}. Choose 'auto', 'laver', or 'qwen2_5_vl'.")
+
+    ckpt_dir = Path(checkpoint).expanduser().resolve()
+    config_path = ckpt_dir / "config.json"
+    if not config_path.is_file():
+        raise ValueError(f"Checkpoint directory is missing config.json: {ckpt_dir}")
+
+    config = json.loads(config_path.read_text(encoding="utf-8"))
+    model_type = str(config.get("model_type", "")).lower()
+    architectures = str(config.get("architectures", "")).lower()
+
+    if requested_family == "laver" or (requested_family == "auto" and model_type == "llava"):
+        return "laver", validate_student_checkpoint(ckpt_dir)
+
+    if requested_family == "qwen2_5_vl" or (
+        requested_family == "auto" and (model_type in {"qwen2_5_vl", "qwen2_vl"} or "qwen2_5_vl" in architectures)
+    ):
+        if model_type not in {"qwen2_5_vl", "qwen2_vl"} and "qwen2_5_vl" not in architectures:
+            raise ValueError(
+                f"Expected Qwen2.5-VL / Qwen2-VL checkpoint at {ckpt_dir}, got model_type={model_type!r}."
+            )
+        _check_safetensors_complete(ckpt_dir)
+        return "qwen2_5_vl", config
+
+    raise ValueError(
+        f"Could not auto-detect supported Ascend evaluation family for {ckpt_dir} "
+        f"(model_type={model_type!r}). Supported: LaVer ('llava') or official Qwen2.5-VL ('qwen2_5_vl')."
+    )
 
 
 def convert_vlmeval_message(message: list[dict[str, Any]] | str) -> tuple[list[str], str]:
@@ -322,6 +359,190 @@ class LaVerAscendVLM(_VLMEvalBaseModel):
         return answer
 
 
+def build_qwen2_5_vl_messages(
+    message: list[dict[str, Any]] | str,
+    dataset: str | None = None,
+    min_pixels: int | None = 256 * 28 * 28,
+    max_pixels: int | None = 1280 * 28 * 28,
+) -> list[dict[str, Any]]:
+    """Convert a VLMEvalKit message list into Qwen2.5-VL processor chat messages (matching official prompt rules)."""
+    if isinstance(message, str):
+        return [{"role": "user", "content": [{"type": "text", "text": message}]}]
+
+    if not isinstance(message, list) or not message:
+        raise ValueError(f"Expected non-empty list of message dicts, got {type(message).__name__}.")
+
+    system_parts: list[str] = []
+    content: list[dict[str, Any]] = []
+    for item in message:
+        if not isinstance(item, dict) or "type" not in item or "value" not in item:
+            raise ValueError(f"Invalid VLMEvalKit message item: {item!r}")
+        if item.get("role") == "system":
+            system_parts.append(str(item["value"]))
+            continue
+
+        msg_type = item["type"]
+        msg_val = str(item["value"])
+        if msg_type == "image":
+            img_ref = msg_val if msg_val.startswith(("http://", "https://", "file://", "data:image;")) else f"file://{msg_val}"
+            entry: dict[str, Any] = {"type": "image", "image": img_ref}
+            if dataset == "OCRBench":
+                # Match VLMEvalKit's official Qwen2.5-VL OCRBench resolution rule.
+                entry["min_pixels"] = 10 * 10 * 28 * 28
+                if max_pixels is not None:
+                    entry["max_pixels"] = max_pixels
+            else:
+                if min_pixels is not None:
+                    entry["min_pixels"] = min_pixels
+                if max_pixels is not None:
+                    entry["max_pixels"] = max_pixels
+            content.append(entry)
+        elif msg_type == "text":
+            content.append({"type": "text", "text": msg_val})
+        else:
+            raise ValueError(f"Unsupported VLMEvalKit modality type: {msg_type!r}")
+
+    chat_messages: list[dict[str, Any]] = []
+    if system_parts:
+        chat_messages.append({"role": "system", "content": "\n".join(system_parts)})
+    chat_messages.append({"role": "user", "content": content})
+    return chat_messages
+
+
+try:
+    from vlmeval.vlm.qwen2_vl.prompt import Qwen2VLPromptMixin as _Qwen2VLPromptMixin
+except ImportError:
+
+    class _Qwen2VLPromptMixin:  # type: ignore[no-redef]
+        def __init__(self, use_custom_prompt: bool = True) -> None:
+            self._use_custom_prompt = use_custom_prompt
+
+
+class Qwen2_5VLAscendVLM(_Qwen2VLPromptMixin, _VLMEvalBaseModel):
+    """Ascend NPU-native VLMEvalKit adapter for official Qwen2.5-VL / Qwen2-VL benchmark models.
+
+    Bypasses upstream VLMEvalKit's CUDA-only `get_gpu_memory()` assertion and `flash_attention_2`
+    hardcoding while preserving the exact official `Qwen2VLPromptMixin` prompt templates and
+    `qwen_vl_utils.process_vision_info` image preprocessing.
+    """
+
+    INSTALL_REQ = False
+    INTERLEAVE = True
+
+    def __init__(
+        self,
+        model_path: str,
+        attention: str = "sdpa",
+        max_new_tokens: int = 512,
+        min_pixels: int = 256 * 28 * 28,
+        max_pixels: int = 1280 * 28 * 28,
+        device: str | None = None,
+        verbose: bool = False,
+        **kwargs: Any,
+    ) -> None:
+        if attention not in {"sdpa", "eager"}:
+            raise ValueError(f"Unsupported NPU attention mode {attention!r}. Choose 'sdpa' or 'eager'.")
+        _Qwen2VLPromptMixin.__init__(self, use_custom_prompt=True)
+        _VLMEvalBaseModel.__init__(self)
+
+        ckpt_dir = Path(model_path).expanduser().resolve()
+        _, config = detect_checkpoint_family(ckpt_dir, requested_family="qwen2_5_vl")
+
+        self.model_path = str(ckpt_dir)
+        self.attention = attention
+        self.max_new_tokens = int(max_new_tokens)
+        self.min_pixels = min_pixels
+        self.max_pixels = max_pixels
+        self.verbose = verbose
+        self.extra_kwargs = kwargs
+
+        import torch
+        import torch_npu  # noqa: F401
+        from transformers import AutoProcessor
+
+        if not torch.npu.is_available():
+            raise RuntimeError("No Ascend NPU is visible. Source CANN set_env.sh and verify npu-smi info first.")
+
+        if device is None:
+            local_rank = int(os.environ.get("LOCAL_RANK", "0"))
+            target_device = torch.device(f"npu:{local_rank}")
+        else:
+            target_device = torch.device(device)
+
+        if target_device.type == "npu":
+            torch.npu.set_device(target_device)
+            torch.npu.config.allow_internal_format = False
+
+        model_type = str(config.get("model_type", "")).lower()
+        if model_type == "qwen2_5_vl" or "qwen2_5_vl" in str(config.get("architectures", "")).lower():
+            from transformers import Qwen2_5_VLForConditionalGeneration as model_cls
+        else:
+            from transformers import Qwen2VLForConditionalGeneration as model_cls
+
+        self.processor = AutoProcessor.from_pretrained(self.model_path)
+        world_size_backup = os.environ.pop("WORLD_SIZE", None)
+        try:
+            self.model = model_cls.from_pretrained(
+                self.model_path,
+                dtype=torch.bfloat16,
+                attn_implementation=attention,
+            )
+        finally:
+            if world_size_backup is not None:
+                os.environ["WORLD_SIZE"] = world_size_backup
+
+        self.model = self.model.to(target_device).eval()
+        self.runtime_meta = {
+            "model_family": "qwen2_5_vl",
+            "checkpoint": self.model_path,
+            "device": str(target_device),
+            "attention": attention,
+            "model_type": model_type,
+            "min_pixels": min_pixels,
+            "max_pixels": max_pixels,
+            "dtype": "bfloat16",
+        }
+
+    def generate_inner(self, message: list[dict[str, Any]], dataset: str | None = None) -> str:
+        import torch
+        from qwen_vl_utils import process_vision_info
+
+        chat_messages = build_qwen2_5_vl_messages(
+            message,
+            dataset=dataset,
+            min_pixels=self.min_pixels,
+            max_pixels=self.max_pixels,
+        )
+        text = self.processor.apply_chat_template([chat_messages], tokenize=False, add_generation_prompt=True)
+        images, videos = process_vision_info([chat_messages])
+        inputs = self.processor(
+            text=text,
+            images=images,
+            videos=videos,
+            padding=True,
+            return_tensors="pt",
+        ).to(self.model.device)
+
+        budget = resolve_max_new_tokens(dataset, self.max_new_tokens)
+        device_type = self.model.device.type if hasattr(self.model, "device") else "npu"
+        with torch.inference_mode(), torch.autocast(device_type, dtype=torch.bfloat16):
+            generated_ids = self.model.generate(
+                **inputs,
+                do_sample=False,
+                num_beams=1,
+                max_new_tokens=int(budget),
+                use_cache=True,
+            )
+
+        trimmed = [out_ids[len(in_ids) :] for in_ids, out_ids in zip(inputs.input_ids, generated_ids)]
+        response = self.processor.tokenizer.batch_decode(
+            trimmed, skip_special_tokens=True, clean_up_tokenization_spaces=False
+        )[0].strip()
+        if self.verbose:
+            print(f"[Qwen2_5VLAscendVLM][{dataset}] max_tokens={budget} -> {response[:120]!r}")
+        return response
+
+
 def register_laver_to_vlmeval(
     model_name: str,
     model_path: str | Path,
@@ -329,15 +550,29 @@ def register_laver_to_vlmeval(
     image_full_attn: bool | None = None,
     max_new_tokens: int = 512,
     verbose: bool = False,
-) -> None:
-    """Dynamically register a named LaVer checkpoint entry into `vlmeval.config.supported_VLM`."""
+    model_family: str = "auto",
+) -> str:
+    """Dynamically register a LaVer or Qwen2.5-VL checkpoint into `vlmeval.config.supported_VLM`."""
     from vlmeval.config import supported_VLM
 
-    supported_VLM[model_name] = partial(
-        LaVerAscendVLM,
-        model_path=str(Path(model_path).expanduser().resolve()),
-        attention=attention,
-        image_full_attn=image_full_attn,
-        max_new_tokens=max_new_tokens,
-        verbose=verbose,
-    )
+    resolved_family, _ = detect_checkpoint_family(model_path, requested_family=model_family)
+    resolved_path = str(Path(model_path).expanduser().resolve())
+
+    if resolved_family == "qwen2_5_vl":
+        supported_VLM[model_name] = partial(
+            Qwen2_5VLAscendVLM,
+            model_path=resolved_path,
+            attention=attention,
+            max_new_tokens=max_new_tokens,
+            verbose=verbose,
+        )
+    else:
+        supported_VLM[model_name] = partial(
+            LaVerAscendVLM,
+            model_path=resolved_path,
+            attention=attention,
+            image_full_attn=image_full_attn,
+            max_new_tokens=max_new_tokens,
+            verbose=verbose,
+        )
+    return resolved_family

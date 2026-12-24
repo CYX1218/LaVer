@@ -14,7 +14,7 @@ evaluation/
 │   ├── __init__.py
 │   ├── benchmarks.py          # 8/17 基准注册表、申请书别名映射与论文 Table 8 参考基线
 │   ├── npu_runtime.py         # torch_npu / HCCL 多卡初始化与软硬件指纹采集
-│   └── vlm_adapter.py         # LaVerAscendVLM 模型转接头（多卡 LOCAL_RANK + 多图占位符对齐）
+│   └── vlm_adapter.py         # LaVerAscendVLM / Qwen2_5VLAscendVLM 模型转接头（自动识别模型家族）
 ├── scripts/
 │   ├── setup_eval_env.sh      # 一键安装 VLMEvalKit 与评测依赖（不破坏已有 torch_npu）
 │   ├── run_smoke_npu.sh       # 单卡一致性体检 + 10 样本快速冒烟测试
@@ -83,6 +83,19 @@ MODEL_NAME=LaVer_Ascend_7B \
 ```
 
 > 若训练侧使用的是 `MindSpeed-MM` FSDP2 原生训练，评测前先按交接文档用 `scripts/export_mindspeed_student.py` 将 DCP 权重导出为 HuggingFace 学生目录即可直接传入上述脚本。
+
+### 4. 公开开源标杆模型直通校准（如 `Qwen2.5-VL-7B-Instruct`）
+
+`run_eval.py` 支持 `--model-family auto|laver|qwen2_5_vl`（默认 `auto` 自动识别 `config.json`）：传入官方 `Qwen2.5-VL-3B/7B-Instruct` 权重目录时会自动切换至昇腾原生 `Qwen2_5VLAscendVLM` 适配器（避开上游 `VLMEvalKit` 对 `nvidia-smi` 与 `flash_attention_2` 的硬编码依赖，同时完整保留官方 `Qwen2VLPromptMixin` 与 `OCRBench` 分辨率规则），可用于校验评测判分环境或横向对标同规模开源标杆：
+
+```bash
+ASCEND_RT_VISIBLE_DEVICES=0,1,2,3 \
+NPROC_PER_NODE=4 \
+SUITE=grant_core8 \
+MODEL_NAME=Qwen2_5_VL_7B_Ascend \
+  bash evaluation/scripts/run_grant_eval_npu.sh \
+  /data1/zhangteng/eval_workspace/models/Qwen2.5-VL-7B-Instruct
+```
 
 ---
 

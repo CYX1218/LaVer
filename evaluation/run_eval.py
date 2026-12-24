@@ -28,7 +28,12 @@ from laver_eval.npu_runtime import (
     get_dist_info,
     init_ascend_runtime,
 )
-from laver_eval.vlm_adapter import LaVerAscendVLM, register_laver_to_vlmeval, validate_student_checkpoint
+from laver_eval.vlm_adapter import (
+    LaVerAscendVLM,
+    Qwen2_5VLAscendVLM,
+    detect_checkpoint_family,
+    register_laver_to_vlmeval,
+)
 
 
 def _patch_vlmeval_aarch64_and_download() -> None:
@@ -161,6 +166,12 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         help="Model identifier used in VLMEvalKit prediction and score filenames",
     )
     parser.add_argument(
+        "--model-family",
+        choices=("auto", "laver", "qwen2_5_vl"),
+        default="auto",
+        help="Checkpoint architecture adapter: 'auto' detects LaVer ('llava') or official Qwen2.5-VL ('qwen2_5_vl')",
+    )
+    parser.add_argument(
         "--suite",
         choices=("smoke4", "grant_core8", "paper_full17"),
         default=None,
@@ -231,7 +242,7 @@ def main(argv: list[str] | None = None) -> int:
     args = parse_args(argv)
     datasets = resolve_suite_or_datasets(args.suite, args.data)
     ckpt_dir = args.checkpoint.expanduser().resolve()
-    ckpt_config = validate_student_checkpoint(ckpt_dir)
+    resolved_family, ckpt_config = detect_checkpoint_family(ckpt_dir, requested_family=args.model_family)
 
     rank, local_rank, world_size, _ = get_dist_info()
     runtime_info: dict[str, Any] = {"mode": args.mode, "rank": rank, "world_size": world_size}
@@ -267,21 +278,31 @@ def main(argv: list[str] | None = None) -> int:
             image_full_attn=args.image_full_attn,
             max_new_tokens=args.max_new_tokens,
             verbose=args.verbose,
+            model_family=resolved_family,
         )
 
-        vlm_instance: LaVerAscendVLM | None = None
+        vlm_instance: LaVerAscendVLM | Qwen2_5VLAscendVLM | None = None
         if args.mode in {"all", "infer"}:
-            vlm_instance = LaVerAscendVLM(
-                model_path=str(ckpt_dir),
-                attention=args.attention,
-                image_full_attn=args.image_full_attn,
-                max_new_tokens=args.max_new_tokens,
-                device=f"npu:{local_rank}",
-                verbose=args.verbose,
-            )
+            if resolved_family == "qwen2_5_vl":
+                vlm_instance = Qwen2_5VLAscendVLM(
+                    model_path=str(ckpt_dir),
+                    attention=args.attention,
+                    max_new_tokens=args.max_new_tokens,
+                    device=f"npu:{local_rank}",
+                    verbose=args.verbose,
+                )
+            else:
+                vlm_instance = LaVerAscendVLM(
+                    model_path=str(ckpt_dir),
+                    attention=args.attention,
+                    image_full_attn=args.image_full_attn,
+                    max_new_tokens=args.max_new_tokens,
+                    device=f"npu:{local_rank}",
+                    verbose=args.verbose,
+                )
             if rank == 0:
                 print(
-                    f"[LaVer-Eval] Loaded {args.model_name} across {world_size} NPU(s): "
+                    f"[LaVer-Eval] Loaded {args.model_name} (family={resolved_family}) across {world_size} NPU(s): "
                     f"{json.dumps(vlm_instance.runtime_meta, ensure_ascii=False)}",
                     flush=True,
                 )
@@ -382,6 +403,7 @@ def main(argv: list[str] | None = None) -> int:
         if rank == 0:
             manifest = {
                 "model_name": args.model_name,
+                "model_family": resolved_family,
                 "checkpoint": str(ckpt_dir),
                 "checkpoint_model_type": ckpt_config.get("model_type"),
                 "suite": args.suite,
