@@ -15,8 +15,10 @@ LMU_DATA_DIR="${LMUData:-${EVAL_WORKSPACE}/LMUData}"
 CANN_SET_ENV="${CANN_SET_ENV:-/usr/local/Ascend/ascend-toolkit/set_env.sh}"
 
 if [[ -f "${CANN_SET_ENV}" ]]; then
+  set +u
   # shellcheck disable=SC1090
   source "${CANN_SET_ENV}"
+  set -u
 fi
 
 if [[ ! -x "${BASE_PYTHON_BIN}" ]]; then
@@ -33,8 +35,15 @@ if [[ ! -x "${EVAL_VENV_DIR}/bin/python" ]]; then
 fi
 PYTHON_BIN="${PYTHON_BIN:-${EVAL_VENV_DIR}/bin/python}"
 
+# Link base venv's site-packages via .pth (since Python venv-from-venv points sys.base_prefix to /usr).
+BASE_SITE_PACKAGES="$("${BASE_PYTHON_BIN}" -c 'import sysconfig; print(sysconfig.get_paths()["purelib"])')"
+OVERLAY_SITE_PACKAGES="$("${PYTHON_BIN}" -c 'import sysconfig; print(sysconfig.get_paths()["purelib"])')"
+if [[ -d "${BASE_SITE_PACKAGES}" && "${BASE_SITE_PACKAGES}" != "${OVERLAY_SITE_PACKAGES}" ]]; then
+  echo "${BASE_SITE_PACKAGES}" > "${OVERLAY_SITE_PACKAGES}/_laver_base_env.pth"
+fi
+
 echo "[1/4] Installing lightweight evaluation dependencies (preserving torch & torch_npu)..."
-"${PYTHON_BIN}" -m pip install --no-build-isolation -r "${EVAL_DIR}/requirements-eval.txt"
+"${PYTHON_BIN}" -m pip install -r "${EVAL_DIR}/requirements-eval.txt"
 
 if [[ ! -d "${VLMEVALKIT_DIR}/.git" ]]; then
   echo "[2/4] Cloning VLMEvalKit into ${VLMEVALKIT_DIR}..."

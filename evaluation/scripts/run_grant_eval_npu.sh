@@ -61,8 +61,10 @@ PAPER_BASELINE="${PAPER_BASELINE:-siglip2_qwen2_5_7b}"
 CANN_SET_ENV="${CANN_SET_ENV:-/usr/local/Ascend/ascend-toolkit/set_env.sh}"
 
 if [[ -f "${CANN_SET_ENV}" ]]; then
+  set +u
   # shellcheck disable=SC1090
   source "${CANN_SET_ENV}"
+  set -u
 fi
 
 mkdir -p "${WORK_DIR}" "${LMUData}"
