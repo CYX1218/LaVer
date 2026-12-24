@@ -60,6 +60,12 @@ def test_exact_paper_table8_average_and_grant_targets_reproduction() -> None:
     assert summary_clip["averages"]["paper_table1_baseline"] == 50.58
     assert summary_clip["averages"]["paper_table1_laver"] == 53.24
 
+    # Partial suite (e.g. only 2 benchmarks run) compares baseline average on the exact same 2 benchmarks
+    partial_laver = {"POPE": 91.23, "MMVP": 70.33}
+    summary_partial = evaluate_grant_metrics(partial_laver, siglip["baseline"])
+    assert summary_partial["averages"]["percentage_baseline"] == round((90.90 + 69.00) / 2, 2)
+    assert summary_partial["averages"]["percentage_laver"] == round((91.23 + 70.33) / 2, 2)
+
 
 def test_vlmevalkit_score_file_formats_parsing_and_cli(tmp_path: Path) -> None:
     model_dir = tmp_path / "LaVer_Ascend_7B"

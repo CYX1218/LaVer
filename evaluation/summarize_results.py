@@ -218,7 +218,10 @@ def load_scores_from_directory(result_dir: Path) -> dict[str, float]:
                 or f.name.lower().startswith(f"{ds_token}_")
                 or f"_{key_token}_" in f.name.lower()
             )
-            and any(tag in f.name.lower() for tag in ("_acc", "_score", "_rating", "_result", "_eval"))
+            and any(
+                tag in f.name.lower()
+                for tag in ("_acc", "_score", "_rating", "_result", "_eval", "_exact_matching", "_gpt", "_qwen")
+            )
         ]
 
         # Prefer JSON for OCRBench (preserves raw 'Final Score' 0..1000), CSV/JSON for others.
@@ -304,9 +307,19 @@ def evaluate_grant_metrics(
         )
 
     laver_paper_avg = compute_paper_table1_average(laver_scores)
-    base_paper_avg = compute_paper_table1_average(baseline_scores) if baseline_scores else None
     laver_pct_avg = compute_percentage_average(laver_scores)
-    base_pct_avg = compute_percentage_average(baseline_scores) if baseline_scores else None
+    if baseline_scores:
+        # Compare averages over the exact common subset of evaluated benchmarks (apples-to-apples).
+        common_base = (
+            {k: baseline_scores[k] for k in laver_scores if k in baseline_scores}
+            if laver_scores
+            else dict(baseline_scores)
+        )
+        base_paper_avg = compute_paper_table1_average(common_base)
+        base_pct_avg = compute_percentage_average(common_base)
+    else:
+        base_paper_avg = None
+        base_pct_avg = None
 
     mean_visual_gain = sum(visual_rel_gains) / len(visual_rel_gains) if visual_rel_gains else None
     peak_visual_gain = max(visual_rel_gains) if visual_rel_gains else None

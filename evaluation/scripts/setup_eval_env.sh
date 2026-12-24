@@ -42,8 +42,28 @@ if [[ -d "${BASE_SITE_PACKAGES}" && "${BASE_SITE_PACKAGES}" != "${OVERLAY_SITE_P
   echo "${BASE_SITE_PACKAGES}" > "${OVERLAY_SITE_PACKAGES}/_laver_base_env.pth"
 fi
 
-echo "[1/4] Installing lightweight evaluation dependencies (preserving torch & torch_npu)..."
+echo "[1/4] Installing lightweight evaluation dependencies (preserving torch, torch_npu & numpy 1.x)..."
 "${PYTHON_BIN}" -m pip install -r "${EVAL_DIR}/requirements-eval.txt"
+
+# Ensure overlay venv did not shadow base numpy 1.x with numpy 2.x
+if "${PYTHON_BIN}" -c 'import numpy, sys; sys.exit(0 if int(numpy.__version__.split(".")[0]) >= 2 else 1)' 2>/dev/null; then
+  "${PYTHON_BIN}" -m pip uninstall -y numpy
+fi
+
+# Provide a lightweight aarch64 decord fallback stub if native decord wheel is unavailable (image benchmarks do not use it)
+if [[ -f "${OVERLAY_SITE_PACKAGES}/decord.py" ]] || ! "${PYTHON_BIN}" -c 'import decord; getattr(decord, "__version__", None)' 2>/dev/null; then
+  cat > "${OVERLAY_SITE_PACKAGES}/decord.py" <<'PYEOF'
+"""Fallback stub for Kunpeng aarch64 environments where decord wheel is unavailable (unused by image benchmarks)."""
+class _DecordStub:
+    def __call__(self, *args, **kwargs):
+        raise RuntimeError("Native decord is required for video benchmarks; LaVer evaluates image benchmarks.")
+
+def __getattr__(name):
+    if name.startswith("__"):
+        raise AttributeError(name)
+    return _DecordStub()
+PYEOF
+fi
 
 if [[ ! -d "${VLMEVALKIT_DIR}/.git" ]]; then
   echo "[2/4] Cloning VLMEvalKit into ${VLMEVALKIT_DIR}..."

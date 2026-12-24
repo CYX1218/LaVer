@@ -192,12 +192,18 @@ def load_laver_student_runtime(
         raise ValueError(f"Checkpoint {ckpt_dir} is missing preprocessor_config.json / image processor.")
 
     template = get_template_and_fix_tokenizer(runtime["tokenizer"], DataArguments(template=template_name))
-    model = load_model(
-        runtime["tokenizer"],
-        model_args,
-        FinetuningArguments(stage="sft", finetuning_type="full"),
-        is_trainable=False,
-    )
+    # Prevent transformers >= 4.50 from activating auto Tensor Parallelism when WORLD_SIZE > 1 under torchrun.
+    world_size_backup = os.environ.pop("WORLD_SIZE", None)
+    try:
+        model = load_model(
+            runtime["tokenizer"],
+            model_args,
+            FinetuningArguments(stage="sft", finetuning_type="full"),
+            is_trainable=False,
+        )
+    finally:
+        if world_size_backup is not None:
+            os.environ["WORLD_SIZE"] = world_size_backup
 
     patched_prefill = False
     if effective_image_full_attn and attention == "sdpa" and text_config.get("model_type") == "qwen2_5":

@@ -31,6 +31,45 @@ from laver_eval.npu_runtime import (
 from laver_eval.vlm_adapter import LaVerAscendVLM, register_laver_to_vlmeval, validate_student_checkpoint
 
 
+def _patch_vlmeval_aarch64_and_download() -> None:
+    """Handle OpenXLab SSL chain issues on CentOS/openEuler while preserving VLMEvalKit DATASET_MD5 checks."""
+    try:
+        import ssl
+        import urllib.error
+        import urllib.request
+        import vlmeval.smp as vlmeval_smp
+        import vlmeval.smp.file as vlmeval_file
+
+        orig_download = getattr(vlmeval_file, "download_file", None)
+        if callable(orig_download) and not getattr(orig_download, "_laver_ssl_wrapped", False):
+
+            def resilient_download_file(url: str, filename: str | None = None) -> str:
+                try:
+                    return orig_download(url, filename)
+                except Exception as err:
+                    # OpenCompass OpenXLab CDN occasionally fails intermediate CA chain checks on openEuler/CentOS;
+                    # VLMEvalKit still verifies the exact DATASET_MD5 checksum immediately after download.
+                    if "opencompass.openxlab.space" not in url and not isinstance(err, urllib.error.URLError):
+                        raise
+                    target = filename or url.split("/")[-1]
+                    ctx = ssl._create_unverified_context()
+                    req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
+                    with urllib.request.urlopen(req, context=ctx, timeout=120) as resp, open(target, "wb") as out:
+                        shutil.copyfileobj(resp, out)
+                    return target
+
+            resilient_download_file._laver_ssl_wrapped = True  # type: ignore[attr-defined]
+            vlmeval_file.download_file = resilient_download_file
+            if hasattr(vlmeval_smp, "download_file"):
+                vlmeval_smp.download_file = resilient_download_file
+            import vlmeval.dataset.image_base as vlmeval_image_base
+
+            if hasattr(vlmeval_image_base, "download_file"):
+                vlmeval_image_base.download_file = resilient_download_file
+    except Exception:
+        pass
+
+
 def _resolve_pred_file(pred_root: Path, model_name: str, dataset_name: str) -> Path:
     """Locate or construct the VLMEvalKit prediction file path across VLMEvalKit versions."""
     try:
@@ -204,6 +243,7 @@ def main(argv: list[str] | None = None) -> int:
         )
 
     try:
+        _patch_vlmeval_aarch64_and_download()
         try:
             from vlmeval.dataset import build_dataset
             from vlmeval.inference import infer_data_job
