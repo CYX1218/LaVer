@@ -138,7 +138,7 @@ BENCHMARKS: tuple[BenchmarkSpec, ...] = (
     ),
     BenchmarkSpec(
         key="CVBench_2D",
-        vlmeval_dataset="CVBench",
+        vlmeval_dataset="CV-Bench-2D",
         display_name="CV-Bench-2D",
         category="vision_centric",
         aliases=("cvbench", "cvbench_2d", "cv-bench", "cv-bench-2d", "cv-b2d"),

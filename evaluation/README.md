@@ -33,7 +33,7 @@ evaluation/
 | 套件名称 (`--suite`) | 包含基准数量 | 适用场景与涵盖数据集 |
 | :--- | :---: | :--- |
 | **`smoke4`** | 4 | **单卡快速冒烟**：`POPE`、`OCRBench`、`ChartQA_TEST`、`MMVP`（配合 `--max-samples 10` 约 3 分钟跑完闭环） |
-| **`grant_core8`** | 8 | **课题结题必考核心集**：<br>• 视觉中心（6 项）：`CVBench`（自动提取 2D 子集即 `CV-Bench-2D`）、`MMVP`、`OCRBench`、`TextVQA_VAL`、`ChartQA_TEST`（申请书 `ChatVQA`）、`AI2D_TEST`<br>• 幻觉检测（2 项）：`HallusionBench`（申请书 `HulluBench`）、`POPE` |
+| **`grant_core8`** | 8 | **课题结题必考核心集**：<br>• 视觉中心（6 项）：`CV-Bench-2D`（兼容旧别名 `CVBench`）、`MMVP`、`OCRBench`、`TextVQA_VAL`、`ChartQA_TEST`（申请书 `ChatVQA`）、`AI2D_TEST`<br>• 幻觉检测（2 项）：`HallusionBench`（申请书 `HulluBench`）、`POPE` |
 | **`paper_full17`** | 17 | **论文 Table 1 全量集**：在 `grant_core8` 基础上增加 `GQA_TestDev_Balanced`、`MMBench_DEV_EN`、`SEEDBench_IMG`、`MME`、`RealWorldQA`、`MMMU_DEV_VAL`、`MMStar`、`ScienceQA_TEST`、`MathVista_MINI` |
 
 ---

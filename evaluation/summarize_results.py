@@ -6,6 +6,7 @@ from __future__ import annotations
 import argparse
 import csv
 import json
+import math
 from pathlib import Path
 import sys
 from typing import Any, Mapping
@@ -205,19 +206,16 @@ def load_scores_from_directory(result_dir: Path) -> dict[str, float]:
     all_files = sorted(p for p in result_dir.rglob("*") if p.is_file())
 
     for spec in BENCHMARKS:
-        ds_token = spec.vlmeval_dataset.lower()
-        key_token = spec.key.lower()
+        tokens = {spec.vlmeval_dataset.lower(), spec.key.lower()}
+        if spec.key == "CVBench_2D":
+            tokens.add("cvbench")  # Older kits stored 2D and 3D in a single CSV.
         matched_files = [
             f
             for f in all_files
             if f.suffix.lower() in {".csv", ".json"}
             and f.name != "eval_manifest.json"
             and not f.name.startswith("summary_")
-            and (
-                f"_{ds_token}_" in f.name.lower()
-                or f.name.lower().startswith(f"{ds_token}_")
-                or f"_{key_token}_" in f.name.lower()
-            )
+            and any(f"_{token}_" in f"_{f.name.lower()}" for token in tokens)
             and any(
                 tag in f.name.lower()
                 for tag in ("_acc", "_score", "_rating", "_result", "_eval", "_exact_matching", "_gpt", "_qwen")
@@ -515,12 +513,24 @@ def main(argv: list[str] | None = None) -> int:
         if args.laver_dir is None:
             parser.error("Provide --laver-dir (or use --verify-paper-reference).")
         laver_scores = load_scores_from_directory(args.laver_dir)
+        manifest_path = args.laver_dir / "eval_manifest.json"
+        if manifest_path.is_file():
+            manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+            if manifest.get("mode") in {"all", "eval"}:
+                expected = {
+                    spec.key for name in manifest["datasets"] if (spec := resolve_benchmark(name)) is not None
+                }
+                missing = expected - {key for key, val in laver_scores.items() if math.isfinite(val)}
+                if missing:
+                    parser.error(f"Missing or non-finite scores for: {', '.join(sorted(missing))}")
+                laver_scores = {k: v for k, v in laver_scores.items() if k in expected}
         laver_label = str(args.laver_dir)
         if args.baseline_dir is not None:
             baseline_scores = load_scores_from_directory(args.baseline_dir)
             baseline_label = str(args.baseline_dir)
         elif args.paper_baseline is not None:
-            baseline_scores = PAPER_REFERENCE_SCORES[args.paper_baseline]["baseline"]
+            reference = PAPER_REFERENCE_SCORES[args.paper_baseline]["baseline"]
+            baseline_scores = {k: v for k, v in reference.items() if k in laver_scores}
             baseline_label = f"Paper-Table8-Baseline ({args.paper_baseline})"
         else:
             baseline_scores = None

@@ -5,6 +5,8 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
+import pytest
+
 from laver_eval.benchmarks import (
     PAPER_REFERENCE_SCORES,
     resolve_benchmark,
@@ -17,7 +19,7 @@ from summarize_results import evaluate_grant_metrics, load_scores_from_directory
 def test_grant_proposal_aliases_resolve_cleanly() -> None:
     assert resolve_benchmark("ChatVQA").vlmeval_dataset == "ChartQA_TEST"
     assert resolve_benchmark("HulluBench").vlmeval_dataset == "HallusionBench"
-    assert resolve_benchmark("CV-Bench").vlmeval_dataset == "CVBench"
+    assert resolve_benchmark("CV-Bench").vlmeval_dataset == "CV-Bench-2D"
     assert resolve_benchmark("CV-Bench-2D").key == "CVBench_2D"
     assert resolve_benchmark("OCRB").vlmeval_dataset == "OCRBench"
 
@@ -25,10 +27,37 @@ def test_grant_proposal_aliases_resolve_cleanly() -> None:
     assert len(core8) == 8
     assert "ChartQA_TEST" in core8
     assert "HallusionBench" in core8
-    assert "CVBench" in core8
+    assert "CV-Bench-2D" in core8
 
     full17 = resolve_suite_or_datasets("paper_full17")
     assert len(full17) == 17
+
+
+def test_cvbench_2d_uses_source_average(tmp_path: Path) -> None:
+    (tmp_path / "trial_CV-Bench-2D_acc.csv").write_text(
+        "split,ADE20K,COCO,Overall\n2D,0.0,0.5,0.25\n", encoding="utf-8"
+    )
+    assert load_scores_from_directory(tmp_path) == {"CVBench_2D": 25.0}
+    assert resolve_suite_or_datasets(datasets=["CVBench", "CV-Bench-2D"]) == ["CV-Bench-2D"]
+
+
+def test_summary_checks_manifest_and_excludes_unrequested_scores(tmp_path: Path) -> None:
+    (tmp_path / "eval_manifest.json").write_text(
+        json.dumps({"mode": "all", "datasets": ["CV-Bench-2D", "POPE"]}), encoding="utf-8"
+    )
+    (tmp_path / "trial_CV-Bench-2D_acc.csv").write_text("split,Overall\n2D,0.25\n", encoding="utf-8")
+    (tmp_path / "trial_MMVP_acc.csv").write_text("Average,Overall\n0.5,0.1\n", encoding="utf-8")
+    args = ["--laver-dir", str(tmp_path), "--paper-baseline", "siglip2_qwen2_5_7b"]
+    with pytest.raises(SystemExit, match="2"):
+        summarize_main(args)
+    pope = tmp_path / "trial_POPE_score.csv"
+    pope.write_text("split,Overall\nOverall,nan\n", encoding="utf-8")
+    with pytest.raises(SystemExit, match="2"):
+        summarize_main(args)
+    pope.write_text("split,Overall\nOverall,0\n", encoding="utf-8")
+    assert summarize_main(args) == 0
+    summary = json.loads((tmp_path / "summary.json").read_text(encoding="utf-8"))
+    assert {r["key"]: r["laver"] for r in summary["rows"]} == {"CVBench_2D": 25.0, "POPE": 0.0}
 
 
 def test_max_new_tokens_budget_resolution() -> None:

@@ -296,7 +296,13 @@ def main(argv: list[str] | None = None) -> int:
             if rank == 0:
                 print(f"\n[LaVer-Eval] >>> Starting benchmark: {ds_name}", flush=True)
 
+            # Rank zero populates the shared TSV and *_local.tsv caches before other readers.
+            distributed = world_size > 1 and args.mode in {"all", "infer"}
+            if distributed and rank != 0:
+                dist_barrier()
             dataset = build_dataset(ds_name)
+            if distributed and rank == 0:
+                dist_barrier()
             if dataset is None:
                 raise ValueError(
                     f"VLMEvalKit failed to build dataset {ds_name!r}. Check dataset name or VLMEvalKit version."
@@ -389,7 +395,7 @@ def main(argv: list[str] | None = None) -> int:
                     "num_beams": 1,
                     "default_max_new_tokens": args.max_new_tokens,
                 },
-                "runtime": vlm_instance.runtime_meta if vlm_instance is not None else runtime_info,
+                "runtime": {**runtime_info, **vlm_instance.runtime_meta} if vlm_instance is not None else runtime_info,
                 "environment": collect_environment_fingerprint(REPO_ROOT),
                 "started_at_utc": run_started_at,
                 "finished_at_utc": datetime.now(timezone.utc).isoformat(),

@@ -36,12 +36,11 @@ if [[ -z "${PYTHON_BIN:-}" ]]; then
     PYTHON_BIN="${BASE_ENV_BIN}/python"
   fi
 fi
-if [[ -z "${TORCHRUN_BIN:-}" ]]; then
-  if [[ -x "$(dirname "${PYTHON_BIN}")/torchrun" ]]; then
-    TORCHRUN_BIN="$(dirname "${PYTHON_BIN}")/torchrun"
-  else
-    TORCHRUN_BIN="${BASE_ENV_BIN}/torchrun"
-  fi
+if [[ -n "${TORCHRUN_BIN:-}" ]]; then
+  TORCHRUN=("${TORCHRUN_BIN}")
+else
+  # The base torchrun shebang bypasses the overlay venv that contains VLMEvalKit.
+  TORCHRUN=("${PYTHON_BIN}" -m torch.distributed.run)
 fi
 
 export LMUData="${LMUData:-${EVAL_WORKSPACE}/LMUData}"
@@ -84,7 +83,7 @@ echo "  LMUData    : ${LMUData}"
 echo "=================================================================="
 
 if [[ "${NPROC_PER_NODE}" -gt 1 ]]; then
-  "${TORCHRUN_BIN}" \
+  "${TORCHRUN[@]}" \
     --nproc_per_node="${NPROC_PER_NODE}" \
     --master_port="${MASTER_PORT}" \
     "${EVAL_DIR}/run_eval.py" \
