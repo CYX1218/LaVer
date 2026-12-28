@@ -646,7 +646,11 @@ class LaverForConditionalGeneration(LaverPreTrainedModel, GenerationMixin):
         vision_start_token_id = self.config.text_config.vision_start_token_id
         mrope_position_deltas = []
 
-        if input_ids is not None and (image_grid_thw is not None or video_grid_thw is not None):
+        if (
+            getattr(self.config.text_config, "use_2d_rope", True)
+            and input_ids is not None
+            and (image_grid_thw is not None or video_grid_thw is not None)
+        ):
             total_input_ids = input_ids
             if attention_mask is None:
                 attention_mask = torch.ones_like(total_input_ids)

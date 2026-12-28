@@ -28,7 +28,7 @@
 		}
 	},
   "llava_pt":{
-		"file_name":"/data1/zhangteng/assets/LLaVA-Pretrain/blip_laion_cc_sbu_558k.json",
+		"file_name":"LLaVA-Pretrain/blip_laion_cc_sbu_558k.json",
 		"formatting":"sharegpt",
 		"columns":{
 			"messages":"conversations",

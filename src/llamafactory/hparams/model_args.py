@@ -565,9 +565,14 @@ class ModelArguments(
         metadata={"help": "The patch size for visual inputs: 16 * 16 or 32 * 32. Please be the same as in preprocessor.json"},
     )
 
-    image_full_attn: Optional[dict] = field(
-        default=True,
-        metadata={"help": "Whether to use full attention for image tokens. Default is False."},
+    image_full_attn: Optional[bool] = field(
+        default=None,
+        metadata={"help": "Enable bidirectional image attention. None keeps the checkpoint setting (legacy default True)."},
+    )
+
+    use_2d_rope: Optional[bool] = field(
+        default=None,
+        metadata={"help": "Whether to use 3-axis (2D spatial) RoPE for image tokens. None keeps the config value (default True)."},
     )
 
     use_laver: bool = field(

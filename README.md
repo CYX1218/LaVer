@@ -10,6 +10,8 @@ This codebase provides a Pytorch implementation for ```LaVer``` in [Unleashing t
 
 **昇腾协作入口**　[迁移进度、权重与环境交接](docs/ASCEND_PROGRESS_AND_HANDOVER.md) · [单卡图文生成](docs/minimal_npu_infer.py) · [VLMEvalKit 评测目录](evaluation/README.md)。训练与评测数据、模型权重在运行机器上单独准备。
 
+**Ascend 4-NPU** [Training recipes](examples/train_full/ascend/README.md) | [Checkpoint provenance](docs/TRAINING_PROVENANCE.md)
+
 <p align="center"><img src="assets/laver.png" width=100%></p>
 <p align="center"><em>Figure.</em> Depiction of LaVer.</p>
 

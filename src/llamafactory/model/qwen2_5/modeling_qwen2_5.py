@@ -1317,20 +1317,23 @@ class Qwen2_5Model(Qwen2_5PreTrainedModel):
         using_static_cache = isinstance(past_key_values, StaticCache)
         using_sliding_window_cache = isinstance(past_key_values, SlidingWindowCache)
 
+        # Keep the explicit 4D image-full-attention mask for SDPA even when the
+        # batch has no padding. The generic SDPA fast path would otherwise return
+        # None and silently fall back to causal attention over image tokens.
         # When output attentions is True, sdpa implementation's forward method calls the eager implementation's forward
-        if (
-            self.config._attn_implementation == "sdpa"
-            and not (using_static_cache or using_sliding_window_cache)
-            and not output_attentions
-        ):
-            if AttentionMaskConverter._ignore_causal_mask_sdpa(
-                attention_mask,
-                inputs_embeds=input_tensor,
-                past_key_values_length=past_seen_tokens,
-                sliding_window=self.config.sliding_window,
-                is_training=self.training,
-            ):
-                return None
+        # if (
+        #     self.config._attn_implementation == "sdpa"
+        #     and not (using_static_cache or using_sliding_window_cache)
+        #     and not output_attentions
+        # ):
+        #     if AttentionMaskConverter._ignore_causal_mask_sdpa(
+        #         attention_mask,
+        #         inputs_embeds=input_tensor,
+        #         past_key_values_length=past_seen_tokens,
+        #         sliding_window=self.config.sliding_window,
+        #         is_training=self.training,
+        #     ):
+        #         return None
 
         dtype = input_tensor.dtype #, input_tensor.device
         min_dtype = torch.finfo(dtype).min
