@@ -230,6 +230,31 @@ LLAVA_INPUTS_DOCSTRING = r"""
 """
 
 
+def _llava_patch_positions(input_ids, attention_mask, image_token_id, side):
+    """Assign row/column positions without inserting tokens or changing labels."""
+    valid = attention_mask.bool()
+    image = (input_ids == image_token_id) & valid
+    area = side * side
+    steps = torch.arange(input_ids.shape[1], device=input_ids.device)
+    last_text = torch.where(image, -1, steps).cummax(dim=1).values
+    offset = steps - last_text - 1
+    end = image & ~torch.nn.functional.pad(image[:, 1:], (0, 1), value=False)
+    if ((offset[end] + 1) % area != 0).any():
+        raise ValueError("Incomplete image token run for the SigLIP patch grid.")
+
+    # Each complete grid advances the following text by side instead of area.
+    patch = offset % area
+    completed = image & (patch == area - 1)
+    previous = completed.long().cumsum(dim=1) - completed.long()
+    linear = valid.long().cumsum(dim=1) - 1 - previous * (area - side)
+    origin = linear - patch
+    spatial = torch.stack((origin, origin + patch // side, origin + patch % side))
+    positions = torch.where(image.unsqueeze(0), spatial, linear.unsqueeze(0))
+    positions.masked_fill_(~valid.unsqueeze(0), 1)
+    delta = valid.sum(dim=1) - completed.sum(dim=1) * (area - side) - input_ids.shape[1]
+    return positions, delta.unsqueeze(1)
+
+
 @add_start_docstrings(
     """The LLAVA model which consists of a vision backbone and a language model.""",
     LLAVA_START_DOCSTRING,
@@ -343,7 +368,30 @@ class LlavaForConditionalGeneration(LlavaPreTrainedModel, GenerationMixin):
         vision_start_token_id = self.config.text_config.vision_start_token_id
         mrope_position_deltas = []
 
-        if input_ids is not None and (image_grid_thw is not None or video_grid_thw is not None):
+        # The llava template emits a bare run of patch tokens (no vision start token).
+        # SigLIP uses a fixed resolution and keeps every patch, with no CLS token.
+        if (
+            getattr(self.config, "llava_patch_positions", False)
+            and getattr(self.config.text_config, "use_2d_rope", False)
+            and input_ids is not None
+            and image_grid_thw is None
+            and video_grid_thw is None
+        ):
+            vision = self.config.vision_config
+            if vision.model_type != "siglip_vision_model" or self.config.vision_feature_select_strategy != "full":
+                raise ValueError("Plain llava spatial positions require full SigLIP patch features.")
+            side = vision.image_size // vision.patch_size
+            if attention_mask is None:
+                attention_mask = torch.ones_like(input_ids)
+            if attention_mask.ndim != 2 or attention_mask.max() > 1:
+                raise ValueError("Plain llava spatial positions require an unpacked 2D padding mask.")
+            return _llava_patch_positions(input_ids, attention_mask, image_token_id, side)
+
+        if (
+            getattr(self.config.text_config, "use_2d_rope", True)
+            and input_ids is not None
+            and (image_grid_thw is not None or video_grid_thw is not None)
+        ):
             total_input_ids = input_ids
             if attention_mask is None:
                 attention_mask = torch.ones_like(total_input_ids)
@@ -598,6 +646,11 @@ class LlavaForConditionalGeneration(LlavaPreTrainedModel, GenerationMixin):
 
         if inputs_embeds is None:
             inputs_embeds = self.language_model.embed_tokens(input_ids)
+
+        if pixel_values is not None and getattr(self.config, "llava_patch_positions", False):
+            size = self.config.vision_config.image_size
+            if pixel_values.shape[-2:] != (size, size):
+                raise ValueError("Image resolution does not match the saved SigLIP grid.")
 
         if pixel_values is not None:
             image_features = self.get_image_features(

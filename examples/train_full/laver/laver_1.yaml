@@ -13,7 +13,7 @@ deepspeed: examples/deepspeed/ds_z2_config.json
 ### dataset
 dataset: llava_pt
 template: llava
-media_dir: /data1/zhangteng/assets/LLaVA-Pretrain/images
+media_dir: data/LLaVA-Pretrain/images
 cutoff_len: 2048
 overwrite_cache: true
 preprocessing_num_workers: 32

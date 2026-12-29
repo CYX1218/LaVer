@@ -137,8 +137,10 @@ def load_config(model_args: "ModelArguments") -> "PretrainedConfig":
         if model_args.use_laver == True: # or config_dict["model_type"] == "llava1_5_qwen_mim":
             return LaverConfig.from_pretrained(model_args.model_name_or_path, **init_kwargs)
         elif config_dict["model_type"] == "llava" or config_dict["model_type"] == "laver":
-
-            return LlavaConfig.from_pretrained(model_args.model_name_or_path, **init_kwargs)
+            config = LlavaConfig.from_pretrained(model_args.model_name_or_path, **init_kwargs)
+            if config_dict["model_type"] == "laver":
+                config.model_type = "llava"
+            return config
         else:
             return AutoConfig.from_pretrained(model_args.model_name_or_path, **init_kwargs)
     else:
@@ -159,15 +161,23 @@ def load_model(
     apply_liger_kernel(config, model_args, is_trainable, require_logits=(finetuning_args.stage not in ["pt", "sft"]))
 
     ####
-    if hasattr(config, "image_full_attn"):
-        if model_args.image_full_attn == False:
-            config.image_full_attn = False
-        else:
-            config.image_full_attn = config.image_full_attn | model_args.image_full_attn 
-    else:
-        config.image_full_attn = model_args.image_full_attn
+    # Explicit YAML wins. When reloading a student, preserve its saved attention policy.
+    full_attention = model_args.image_full_attn
+    if full_attention is None:
+        full_attention = getattr(config, "image_full_attn", getattr(getattr(config, "text_config", None), "image_full_attn", True))
+    model_args.image_full_attn = config.image_full_attn = full_attention
     if "text_config" in config:
-        config.text_config.image_full_attn = model_args.image_full_attn
+        config.text_config.image_full_attn = full_attention
+    if getattr(model_args, "use_2d_rope", None) is not None:
+        config.use_2d_rope = model_args.use_2d_rope
+        if "text_config" in config:
+            config.text_config.use_2d_rope = model_args.use_2d_rope
+    elif "text_config" in config and not hasattr(config.text_config, "use_2d_rope"):
+        config.text_config.use_2d_rope = getattr(config, "use_2d_rope", True)
+    # Old llava checkpoints used linear positions despite use_2d_rope=True.
+    # Persist the new input protocol only on explicit opt-in, including stage handoff.
+    if config.model_type == "llava" and model_args.use_2d_rope is not None:
+        config.llava_patch_positions = model_args.use_2d_rope
     config.patch_size = model_args.patch_size
     ####
 

@@ -53,9 +53,18 @@ class SupervisedDatasetProcessor(DatasetProcessor):
             if total_length >= self.data_args.cutoff_len:
                 break
 
-            source_len, target_len = infer_seqlen(
-                len(source_ids), len(target_ids), self.data_args.cutoff_len - total_length
-            )
+            remaining = self.data_args.cutoff_len - total_length
+            source_len, target_len = infer_seqlen(len(source_ids), len(target_ids), remaining)
+            image_token_id = getattr(self.processor, "image_token_id", None)
+            if (
+                image_token_id is not None
+                and image_token_id in source_ids
+                and len(source_ids) <= remaining
+            ):
+                # Never truncate an image token run from the right: keep the full source
+                # (including all 729 patch tokens) and spend the remaining budget on target.
+                source_len = len(source_ids)
+                target_len = min(len(target_ids), max(remaining - source_len, 0))
             source_ids = source_ids[:source_len]
             target_ids = target_ids[:target_len]
             total_length += source_len + target_len
