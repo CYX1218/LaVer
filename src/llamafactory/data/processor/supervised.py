@@ -39,13 +39,16 @@ class SupervisedDatasetProcessor(DatasetProcessor):
         images: list["ImageInput"],
         videos: list["VideoInput"],
         audios: list["AudioInput"],
-    ) -> tuple[list[int], list[int]]:
+    ) -> Optional[tuple[list[int], list[int]]]:
         messages = self.template.mm_plugin.process_messages(prompt + response, images, videos, audios, self.processor)
         input_ids, labels = self.template.mm_plugin.process_token_ids(
             [], [], images, videos, audios, self.tokenizer, self.processor
         )
         encoded_pairs = self.template.encode_multiturn(self.tokenizer, messages, system, tools)
         total_length = len(input_ids) + (1 if self.template.efficient_eos else 0)
+        image_token_id = getattr(self.processor, "image_token_id", None)
+        prefix_image_tokens = input_ids.count(image_token_id) if image_token_id is not None else 0
+        has_answer = False
         if self.data_args.mask_history:
             encoded_pairs = encoded_pairs[::-1]  # high priority for last turns
 
@@ -54,17 +57,13 @@ class SupervisedDatasetProcessor(DatasetProcessor):
                 break
 
             remaining = self.data_args.cutoff_len - total_length
-            source_len, target_len = infer_seqlen(len(source_ids), len(target_ids), remaining)
-            image_token_id = getattr(self.processor, "image_token_id", None)
-            if (
-                image_token_id is not None
-                and image_token_id in source_ids
-                and len(source_ids) <= remaining
-            ):
-                # Never truncate an image token run from the right: keep the full source
-                # (including all 729 patch tokens) and spend the remaining budget on target.
+            if image_token_id is not None and image_token_id in source_ids and len(source_ids) <= remaining:
+                # Preserve the full image prompt and spend the remaining budget on the answer.
                 source_len = len(source_ids)
-                target_len = min(len(target_ids), max(remaining - source_len, 0))
+                target_len = min(len(target_ids), remaining - source_len)
+            else:
+                source_len, target_len = infer_seqlen(len(source_ids), len(target_ids), remaining)
+
             source_ids = source_ids[:source_len]
             target_ids = target_ids[:target_len]
             total_length += source_len + target_len
@@ -80,6 +79,8 @@ class SupervisedDatasetProcessor(DatasetProcessor):
                 target_label = [IGNORE_INDEX] * target_len
             else:
                 target_label = target_ids
+                if images and not has_answer:
+                    has_answer = bool(self.tokenizer.decode(target_ids, skip_special_tokens=True).strip())
 
             if self.data_args.mask_history:  # reversed sequences
                 input_ids = source_ids + target_ids + input_ids
@@ -87,6 +88,20 @@ class SupervisedDatasetProcessor(DatasetProcessor):
             else:
                 input_ids += source_ids + target_ids
                 labels += source_label + target_label
+
+        if images:
+            if image_token_id is not None and total_length >= self.data_args.cutoff_len:
+                # A length cutoff can remove part of an image or an entire turn with an image.
+                expected = prefix_image_tokens + sum(
+                    source.count(image_token_id) + target.count(image_token_id) for source, target in encoded_pairs
+                )
+                if input_ids.count(image_token_id) < expected:
+                    logger.warning_rank0("Dropped example with truncated image tokens.")
+                    return None
+
+            if not has_answer:
+                logger.warning_rank0("Dropped image example without a supervised answer.")
+                return None
 
         if self.template.efficient_eos:
             input_ids += [self.tokenizer.eos_token_id]
@@ -97,7 +112,7 @@ class SupervisedDatasetProcessor(DatasetProcessor):
     def preprocess_dataset(self, examples: dict[str, list[Any]]) -> dict[str, list[Any]]:
         # build inputs with format `<bos> X Y <eos>` and labels with format `<ignore> ... <ignore> Y <eos>`
         # for multiturn examples, we only mask the prompt part in each prompt-response pair.
-        model_inputs = defaultdict(list)
+        model_inputs = {key: [] for key in ("input_ids", "attention_mask", "labels", "images", "videos", "audios")}
         for i in range(len(examples["_prompt"])):
             if len(examples["_prompt"][i]) % 2 != 1 or len(examples["_response"][i]) != 1:
                 logger.warning_rank0(
@@ -105,7 +120,7 @@ class SupervisedDatasetProcessor(DatasetProcessor):
                 )
                 continue
 
-            input_ids, labels = self._encode_data_example(
+            encoded = self._encode_data_example(
                 prompt=examples["_prompt"][i],
                 response=examples["_response"][i],
                 system=examples["_system"][i],
@@ -114,6 +129,10 @@ class SupervisedDatasetProcessor(DatasetProcessor):
                 videos=examples["_videos"][i] or [],
                 audios=examples["_audios"][i] or [],
             )
+            if encoded is None:
+                continue
+
+            input_ids, labels = encoded
             model_inputs["input_ids"].append(input_ids)
             model_inputs["attention_mask"].append([1] * len(input_ids))
             model_inputs["labels"].append(labels)
@@ -148,7 +167,7 @@ class PackedSupervisedDatasetProcessor(SupervisedDatasetProcessor):
                 )
                 continue
 
-            input_ids, labels = self._encode_data_example(
+            encoded = self._encode_data_example(
                 prompt=examples["_prompt"][i],
                 response=examples["_response"][i],
                 system=examples["_system"][i],
@@ -157,6 +176,10 @@ class PackedSupervisedDatasetProcessor(SupervisedDatasetProcessor):
                 videos=examples["_videos"][i] or [],
                 audios=examples["_audios"][i] or [],
             )
+            if encoded is None:
+                continue
+
+            input_ids, labels = encoded
             length = len(input_ids)
             if length > self.data_args.cutoff_len:
                 logger.warning_rank0(f"Dropped lengthy example with length {length} > {self.data_args.cutoff_len}.")
@@ -170,7 +193,9 @@ class PackedSupervisedDatasetProcessor(SupervisedDatasetProcessor):
                 batch_audios.append(examples["_audios"][i] or [])
                 valid_num += 1
 
-        model_inputs = defaultdict(list)
+        model_inputs = {
+            key: [] for key in ("input_ids", "attention_mask", "position_ids", "labels", "images", "videos", "audios")
+        }
         knapsacks = greedy_knapsack(lengths, self.data_args.cutoff_len)
         for knapsack in knapsacks:
             packed_input_ids, packed_attention_masks, packed_position_ids, packed_labels = [], [], [], []
